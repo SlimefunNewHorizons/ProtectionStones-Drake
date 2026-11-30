@@ -55,14 +55,14 @@ public class ClaimPanel implements Listener {
     private static final Object[][] FLAGS = {
             {"pvp", Material.IRON_SWORD, false, "PvP", "PvP"},
             {"tnt", Material.TNT, false, "TNT", "TNT"},
-            {"creeper-explosion", Material.CREEPER_HEAD, false, "Explosion de creeper", "Creeper explosion"},
+            {"creeper-explosion", Material.CREEPER_HEAD, false, "Explosión de creeper", "Creeper explosion"},
             {"other-explosion", Material.FIRE_CHARGE, false, "Otras explosiones", "Other explosions"},
-            {"wither-damage", Material.WITHER_SKELETON_SKULL, false, "Dano de wither", "Wither damage"},
+            {"wither-damage", Material.WITHER_SKELETON_SKULL, false, "Daño de wither", "Wither damage"},
             {"ghast-fireball", Material.GHAST_TEAR, false, "Bolas de fuego de ghast", "Ghast fireballs"},
             {"enderman-grief", Material.ENDER_PEARL, false, "Endermans toman bloques", "Enderman grief"},
-            {"fire-spread", Material.FLINT_AND_STEEL, false, "Propagacion de fuego", "Fire spread"},
+            {"fire-spread", Material.FLINT_AND_STEEL, false, "Propagación de fuego", "Fire spread"},
             {"lava-fire", Material.LAVA_BUCKET, false, "Fuego por lava", "Lava fire"},
-            {"mob-spawning", Material.SPAWNER, false, "Aparicion de mobs", "Mob spawning"},
+            {"mob-spawning", Material.SPAWNER, false, "Aparición de mobs", "Mob spawning"},
             {"entry", Material.IRON_DOOR, true, "Entrada de visitantes", "Visitor entry"},
             {"chest-access", Material.CHEST, true, "Cofres (visitantes)", "Chests (visitors)"},
             {"use", Material.STONE_BUTTON, true, "Puertas/botones (visitantes)", "Doors/buttons (visitors)"},
@@ -84,7 +84,7 @@ public class ClaimPanel implements Listener {
     private final File dataFile;
     private final Map<String, MobGuardSettings> data = new HashMap<>();
     private final Map<UUID, Long> firstSeen = new HashMap<>();
-    private final Map<UUID, Pending> pending = new HashMap<>();
+    private final Map<UUID, Pending> pending = new java.util.concurrent.ConcurrentHashMap<>();
     private final ArrayDeque<String> queue = new ArrayDeque<>();
     private final Set<String> disabledWorlds = new HashSet<>();
     private boolean dirty = false;
@@ -165,6 +165,14 @@ public class ClaimPanel implements Listener {
         return r.isOwner(p.getUniqueId()) || p.hasPermission("protectionstones.admin");
     }
 
+    /** The /ps commands act on the claim the player stands in, so changes only run from inside the panel's own claim. */
+    private boolean inside(Player p, String key) {
+        PSRegion here = PSRegion.fromLocationGroup(p.getLocation());
+        if (here != null && key(here).equals(key)) return true;
+        p.sendMessage(c(t(p, "Debes estar dentro de este claim para hacer eso.", "Stand inside this claim to do that."), NamedTextColor.RED));
+        return false;
+    }
+
     // ---------------------------------------------------------------- open
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -190,7 +198,7 @@ public class ClaimPanel implements Listener {
             case MEMBERS -> t(p, "Miembros", "Members");
             case FLAGS -> t(p, "Opciones del claim", "Claim flags");
             case MOBS -> t(p, "Mobs del claim", "Claim mobs");
-            case CONFIRM -> t(p, "Quitar proteccion?", "Remove protection?");
+            case CONFIRM -> t(p, "¿Quitar protección?", "Remove protection?");
             case MSGS -> t(p, "Bienvenida y despedida", "Greeting and farewell");
         };
         Inventory inv = Bukkit.createInventory(m, 54, Component.text(title));
@@ -221,16 +229,22 @@ public class ClaimPanel implements Listener {
         StringJoiner owners = new StringJoiner(", ");
         r.getOwners().forEach(u -> owners.add(name(u)));
         List<Component> lore = new ArrayList<>();
-        lore.add(c(t(p, "Dueno(s): ", "Owner(s): ") + owners, NamedTextColor.GRAY));
+        lore.add(c(t(p, "Dueño(s): ", "Owner(s): ") + owners, NamedTextColor.GRAY));
         lore.add(c(t(p, "Miembros: ", "Members: ") + r.getMembers().size(), NamedTextColor.GRAY));
-        lore.add(c(t(p, "Tamano: ", "Size: ") + (mx.x() - mn.x() + 1) + " x " + (mx.z() - mn.z() + 1) + " x " + (mx.y() - mn.y() + 1), NamedTextColor.GRAY));
-        lore.add(c(t(p, "Limites: ", "Bounds: ") + mn.x() + "," + mn.y() + "," + mn.z() + " -> " + mx.x() + "," + mx.y() + "," + mx.z(), NamedTextColor.DARK_GRAY));
+        lore.add(c(t(p, "Tamaño: ", "Size: ") + (mx.x() - mn.x() + 1) + " x " + (mx.z() - mn.z() + 1) + " x " + (mx.y() - mn.y() + 1), NamedTextColor.GRAY));
+        lore.add(c(t(p, "Límites: ", "Bounds: ") + mn.x() + "," + mn.y() + "," + mn.z() + " -> " + mx.x() + "," + mx.y() + "," + mx.z(), NamedTextColor.DARK_GRAY));
         lore.add(c("ID: " + r.getId(), NamedTextColor.DARK_GRAY));
         inv.setItem(4, item(Material.MAP, c(r.getName() != null ? r.getName() : t(p, "Claim sin nombre", "Unnamed claim"), NamedTextColor.GOLD), lore, false));
         inv.setItem(30, item(Material.ENDER_PEARL, c(t(p, "Teletransportarme al claim", "Teleport to claim"), NamedTextColor.AQUA), null, false));
+        inv.setItem(48, item(Material.SPYGLASS, c(t(p, "Ver límites del claim", "Show claim limits"), NamedTextColor.AQUA),
+                List.of(c(t(p, "Partículas por unos segundos (/ps view)", "Particles for a few seconds (/ps view)"), NamedTextColor.GRAY)), false));
+        if (Bukkit.getPluginCommand("borde") != null) {
+            inv.setItem(50, item(Material.LIGHT_BLUE_STAINED_GLASS, c(t(p, "Borde de cristal: mostrar / ocultar", "Glass border: show / hide"), NamedTextColor.AQUA),
+                    List.of(c(t(p, "Apagado por defecto. También con /borde", "Off by default. Also /borde"), NamedTextColor.GRAY)), false));
+        }
         if (!full) return;
         inv.setItem(19, item(Material.PLAYER_HEAD, c(t(p, "Miembros", "Members"), NamedTextColor.GREEN),
-                List.of(c(t(p, "Anadir / quitar jugadores de confianza", "Add / remove trusted players"), NamedTextColor.GRAY)), false));
+                List.of(c(t(p, "Añadir / quitar jugadores de confianza", "Add / remove trusted players"), NamedTextColor.GRAY)), false));
         inv.setItem(21, item(Material.REDSTONE_TORCH, c(t(p, "Opciones (flags)", "Options (flags)"), NamedTextColor.YELLOW),
                 List.of(c(t(p, "PvP, explosiones, fuego, visitantes...", "PvP, explosions, fire, visitors..."), NamedTextColor.GRAY)), false));
         inv.setItem(23, item(Material.SADDLE, c(t(p, "Mobs del claim", "Claim mobs"), NamedTextColor.GOLD),
@@ -238,23 +252,23 @@ public class ClaimPanel implements Listener {
         inv.setItem(28, item(Material.OAK_SIGN, c(t(p, "Mensajes de bienvenida / despedida", "Greeting / farewell messages"), NamedTextColor.LIGHT_PURPLE),
                 List.of(c(t(p, "Ver, editar, borrar y probar", "View, edit, clear and preview"), NamedTextColor.GRAY)), false));
         inv.setItem(25, item(Material.NAME_TAG, c(t(p, "Renombrar claim", "Rename claim"), NamedTextColor.WHITE), null, false));
-        inv.setItem(32, item(Material.TNT_MINECART, c(t(p, "Quitar proteccion (unclaim)", "Remove protection (unclaim)"), NamedTextColor.RED),
-                List.of(c(t(p, "Pide confirmacion", "Asks for confirmation"), NamedTextColor.GRAY)), false));
+        inv.setItem(32, item(Material.TNT_MINECART, c(t(p, "Quitar protección (unclaim)", "Remove protection (unclaim)"), NamedTextColor.RED),
+                List.of(c(t(p, "Pide confirmación", "Asks for confirmation"), NamedTextColor.GRAY)), false));
     }
 
     private void drawMembers(Player p, PSRegion r, Inventory inv) {
         int slot = 9;
-        for (UUID u : r.getOwners()) if (slot < 27) inv.setItem(slot++, head(u, c(name(u), NamedTextColor.GOLD), List.of(c(t(p, "Dueno", "Owner"), NamedTextColor.GRAY))));
+        for (UUID u : r.getOwners()) if (slot < 27) inv.setItem(slot++, head(u, c(name(u), NamedTextColor.GOLD), List.of(c(t(p, "Dueño", "Owner"), NamedTextColor.GRAY))));
         for (UUID u : r.getMembers()) if (slot < 27)
             inv.setItem(slot++, head(u, c(name(u), NamedTextColor.GREEN), List.of(c(t(p, "Miembro - clic para quitar", "Member - click to remove"), NamedTextColor.GRAY))));
         slot = 28;
         for (Player o : Bukkit.getOnlinePlayers()) {
             if (slot > 44) break;
             if (o.equals(p) || r.isOwner(o.getUniqueId()) || r.isMember(o.getUniqueId())) continue;
-            inv.setItem(slot++, head(o.getUniqueId(), c(o.getName(), NamedTextColor.YELLOW), List.of(c(t(p, "Clic para anadir como miembro", "Click to add as member"), NamedTextColor.GRAY))));
+            inv.setItem(slot++, head(o.getUniqueId(), c(o.getName(), NamedTextColor.YELLOW), List.of(c(t(p, "Clic para añadir como miembro", "Click to add as member"), NamedTextColor.GRAY))));
         }
         inv.setItem(27, item(Material.PAPER, c(t(p, "Jugadores conectados:", "Online players:"), NamedTextColor.GRAY), null, false));
-        inv.setItem(47, item(Material.WRITABLE_BOOK, c(t(p, "Anadir por nombre", "Add by name"), NamedTextColor.WHITE),
+        inv.setItem(47, item(Material.WRITABLE_BOOK, c(t(p, "Añadir por nombre", "Add by name"), NamedTextColor.WHITE),
                 List.of(c(t(p, "Lo escribes en el chat", "You type it in chat"), NamedTextColor.GRAY)), false));
     }
 
@@ -305,7 +319,7 @@ public class ClaimPanel implements Listener {
 
     private void drawMsgs(Player p, PSRegion r, Inventory inv) {
         String[][] names = {{"Bienvenida (chat)", "Greeting (chat)"}, {"Despedida (chat)", "Farewell (chat)"},
-                {"Bienvenida (titulo)", "Greeting (title)"}, {"Despedida (titulo)", "Farewell (title)"}};
+                {"Bienvenida (título)", "Greeting (title)"}, {"Despedida (título)", "Farewell (title)"}};
         Material[] icons = {Material.OAK_SIGN, Material.SPRUCE_SIGN, Material.GOLDEN_CARROT, Material.GLOW_INK_SAC};
         for (int i = 0; i < 4; i++) {
             if (!msgAllowed(r, MSG_FLAGS[i])) continue;
@@ -319,24 +333,24 @@ public class ClaimPanel implements Listener {
                 lore.add(c(t(p, "Clic der: borrar", "Right click: clear"), NamedTextColor.GRAY));
             } else lore.add(c(t(p, "Sin permiso para cambiarlo", "No permission to change it"), NamedTextColor.RED));
             lore.add(c(t(p, "Shift + clic: vista previa", "Shift + click: preview"), NamedTextColor.GRAY));
-            lore.add(c(t(p, "Max " + MessageSanitizer.MAX_LEN + " caracteres, codigos &, sin enlaces", "Max " + MessageSanitizer.MAX_LEN + " chars, & codes, no links"), NamedTextColor.DARK_GRAY));
+            lore.add(c(t(p, "Max " + MessageSanitizer.MAX_LEN + " caracteres, códigos &, sin enlaces", "Max " + MessageSanitizer.MAX_LEN + " chars, & codes, no links"), NamedTextColor.DARK_GRAY));
             inv.setItem(MSG_SLOTS[i], item(icons[i], c(t(p, names[i][0], names[i][1]), NamedTextColor.LIGHT_PURPLE), lore, cur != null));
         }
     }
 
     private void drawConfirm(Player p, PSRegion r, Inventory inv) {
-        inv.setItem(22, item(Material.BARRIER, c(t(p, "Se perdera la proteccion de este claim", "This claim will lose its protection"), NamedTextColor.RED),
-                List.of(c(t(p, "Cualquiera podra construir y romper aqui.", "Anyone will be able to build and break here."), NamedTextColor.GRAY),
+        inv.setItem(22, item(Material.BARRIER, c(t(p, "Se perderá la protección de este claim", "This claim will lose its protection"), NamedTextColor.RED),
+                List.of(c(t(p, "Cualquiera podrá construir y romper aquí.", "Anyone will be able to build and break here."), NamedTextColor.GRAY),
                         c(t(p, "Tus bloques y cofres NO se borran.", "Your blocks and chests are NOT deleted."), NamedTextColor.GRAY),
                         c(t(p, "Debes estar dentro del claim para confirmar.", "You must be inside the claim to confirm."), NamedTextColor.GRAY)), false));
         inv.setItem(20, item(Material.LIME_CONCRETE, c(t(p, "Cancelar", "Cancel"), NamedTextColor.GREEN), null, false));
-        inv.setItem(24, item(Material.RED_CONCRETE, c(t(p, "SI, quitar proteccion", "YES, remove protection"), NamedTextColor.RED), null, false));
+        inv.setItem(24, item(Material.RED_CONCRETE, c(t(p, "SÍ, quitar protección", "YES, remove protection"), NamedTextColor.RED), null, false));
     }
 
     private void drawMobs(Player p, Inventory inv, Menu m) {
         MobGuardSettings s = settings(m.key);
         Material[] icons = {Material.WHEAT, Material.ZOMBIE_HEAD, Material.COD, Material.NAME_TAG};
-        String[][] names = {{"Granja", "Farm"}, {"Hostiles", "Hostile"}, {"Acuaticos", "Aquatic"}, {"Otros", "Other"}};
+        String[][] names = {{"Granja", "Farm"}, {"Hostiles", "Hostile"}, {"Acuáticos", "Aquatic"}, {"Otros", "Other"}};
         for (int i = 0; i < 4; i++) {
             boolean sel = CATS[i].equals(m.category);
             inv.setItem(1 + i * 2, item(icons[i], c(t(p, names[i][0], names[i][1]), sel ? NamedTextColor.GOLD : NamedTextColor.YELLOW),
@@ -362,7 +376,7 @@ public class ClaimPanel implements Listener {
         inv.setItem(49, item(Material.CLOCK, c(t(p, "Limpieza: ", "Cleanup: ") + tm, NamedTextColor.AQUA),
                 List.of(c(t(p, "Clic izq: +1 (shift +5)", "Left click: +1 (shift +5)"), NamedTextColor.GRAY),
                         c(t(p, "Clic der: -1 (shift -5)", "Right click: -1 (shift -5)"), NamedTextColor.GRAY),
-                        c(t(p, "Limites: ", "Limits: ") + minMinutes + "-" + maxMinutes + " min", NamedTextColor.DARK_GRAY),
+                        c(t(p, "Límites: ", "Limits: ") + minMinutes + "-" + maxMinutes + " min", NamedTextColor.DARK_GRAY),
                         c(t(p, "Solo afecta mobs marcados para limpiar", "Only affects mobs marked to clean"), NamedTextColor.DARK_GRAY)), false));
     }
 
@@ -421,6 +435,8 @@ public class ClaimPanel implements Listener {
         switch (m.page) {
             case MAIN -> {
                 if (slot == 30) { p.closeInventory(); p.performCommand(cmd() + " tp " + r.getId()); return; }
+                if (slot == 48) { if (inside(p, m.key)) { p.closeInventory(); p.performCommand(cmd() + " view"); } return; }
+                if (slot == 50 && Bukkit.getPluginCommand("borde") != null) { p.closeInventory(); p.performCommand("borde"); return; }
                 if (!full) return;
                 switch (slot) {
                     case 19 -> m.page = Page.MEMBERS;
@@ -434,12 +450,19 @@ public class ClaimPanel implements Listener {
             }
             case MEMBERS -> {
                 if (!full) return;
-                if (slot == 47) { ask(p, Ask.ADD, m.loc, null, t(p, "Escribe el nombre del jugador a anadir (o 'cancelar').", "Type the player name to add (or 'cancel').")); return; }
+                if (slot == 47) { ask(p, Ask.ADD, m.loc, null, t(p, "Escribe el nombre del jugador a añadir (o 'cancelar').", "Type the player name to add (or 'cancel').")); return; }
                 if (clicked.getType() != Material.PLAYER_HEAD || !(clicked.getItemMeta() instanceof SkullMeta sm) || sm.getOwningPlayer() == null) return;
                 UUID u = sm.getOwningPlayer().getUniqueId();
                 String n = name(u);
-                if (slot >= 9 && slot < 27) { if (r.getMembers().contains(u)) p.performCommand(cmd() + " remove " + n); }
-                else if (slot >= 28 && slot <= 44) p.performCommand(cmd() + " add " + n);
+                boolean remove = slot >= 9 && slot < 27 && r.getMembers().contains(u);
+                if (!remove && (slot < 28 || slot > 44)) return;
+                if (!inside(p, m.key)) return;
+                p.performCommand(cmd() + (remove ? " remove " : " add ") + n);
+                // /ps add and remove apply the change off the main thread: redraw a moment later.
+                Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                    if (p.getOpenInventory().getTopInventory().getHolder() == m) open(p, m);
+                }, 10L);
+                return;
             }
             case FLAGS -> {
                 if (!full || slot < 9 || slot > 44) return;
@@ -450,7 +473,7 @@ public class ClaimPanel implements Listener {
                 if (slot - 9 >= shown.size()) return;
                 Object[] fi = shown.get(slot - 9);
                 String name = (String) fi[0];
-                if (!p.hasPermission("protectionstones.flags.edit." + name)) return;
+                if (!p.hasPermission("protectionstones.flags.edit." + name) || !inside(p, m.key)) return;
                 String group = flagGroup(r, fi);
                 Object cur = r.getWGRegion().getFlag((StateFlag) Flags.fuzzyMatchFlag(WGUtils.getFlagRegistry(), name));
                 String next = cur == null ? "deny" : cur == StateFlag.State.DENY ? "allow" : "none";
@@ -491,8 +514,9 @@ public class ClaimPanel implements Listener {
                     return;
                 }
                 if (!p.hasPermission("protectionstones.flags.edit." + fl)) return;
+                if (!inside(p, m.key)) return;
                 if (e.isRightClick()) p.performCommand(cmd() + " flag " + fl + " none");
-                else { ask(p, Ask.EDIT, m.loc, fl, t(p, "Escribe el mensaje en el chat (o 'cancelar'). Colores con &, max " + MessageSanitizer.MAX_LEN + " caracteres, %player% = nombre del dueno.",
+                else { ask(p, Ask.EDIT, m.loc, fl, t(p, "Escribe el mensaje en el chat (o 'cancelar'). Colores con &, max " + MessageSanitizer.MAX_LEN + " caracteres, %player% = nombre del dueño.",
                         "Type the message in chat (or 'cancel'). Use & colors, max " + MessageSanitizer.MAX_LEN + " chars, %player% = owner name.")); return; }
             }
             case CONFIRM -> {
@@ -501,7 +525,7 @@ public class ClaimPanel implements Listener {
                 else if (slot == 24) {
                     PSRegion here = PSRegion.fromLocationGroup(p.getLocation());
                     if (here == null || !key(here).equals(m.key)) {
-                        p.sendMessage(c(t(p, "Debes estar dentro del claim para quitar la proteccion.", "You must be inside the claim to remove its protection."), NamedTextColor.RED));
+                        p.sendMessage(c(t(p, "Debes estar dentro del claim para quitar la protección.", "You must be inside the claim to remove its protection."), NamedTextColor.RED));
                         return;
                     }
                     p.closeInventory();
@@ -530,12 +554,12 @@ public class ClaimPanel implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onChat(AsyncChatEvent e) {
         Pending pd = pending.remove(e.getPlayer().getUniqueId());
-        if (pd == null) return;
+        if (pd == null || System.currentTimeMillis() - pd.at() > 60_000) return; // expired: normal chat
         boolean filtered = e.isCancelled();
         e.setCancelled(true);
         Player p = e.getPlayer();
         String text = PlainTextComponentSerializer.plainText().serialize(e.message()).trim();
-        if (System.currentTimeMillis() - pd.at() > 60_000 || text.equalsIgnoreCase("cancel") || text.equalsIgnoreCase("cancelar")) {
+        if (text.equalsIgnoreCase("cancel") || text.equalsIgnoreCase("cancelar")) {
             p.sendMessage(c(t(p, "Cancelado.", "Cancelled."), NamedTextColor.GRAY));
             return;
         }
@@ -546,7 +570,7 @@ public class ClaimPanel implements Listener {
             final String clean = res.text();
             Bukkit.getScheduler().runTask(plugin, () -> {
                 PSRegion r = PSRegion.fromLocationGroup(pd.loc());
-                if (r == null || !full(p, r) || !msgAllowed(r, pd.flag()) || !p.hasPermission("protectionstones.flags.edit." + pd.flag())) return;
+                if (r == null || !full(p, r) || !msgAllowed(r, pd.flag()) || !p.hasPermission("protectionstones.flags.edit." + pd.flag()) || !inside(p, key(r))) return;
                 p.performCommand(cmd() + " flag " + pd.flag() + " " + clean);
                 Menu m = new Menu(pd.loc(), key(r));
                 m.page = Page.MSGS;
@@ -555,10 +579,10 @@ public class ClaimPanel implements Listener {
             return;
         }
         boolean ok = pd.ask() == Ask.RENAME ? text.length() <= 32 && !text.isEmpty() : text.matches("[A-Za-z0-9_.]{1,16}");
-        if (!ok) { p.sendMessage(c(t(p, "Texto no valido.", "Invalid text."), NamedTextColor.RED)); return; }
+        if (!ok) { p.sendMessage(c(t(p, "Texto no válido.", "Invalid text."), NamedTextColor.RED)); return; }
         Bukkit.getScheduler().runTask(plugin, () -> {
             PSRegion r = PSRegion.fromLocationGroup(pd.loc());
-            if (r == null || !full(p, r)) return;
+            if (r == null || !full(p, r) || !inside(p, key(r))) return;
             p.performCommand(cmd() + (pd.ask() == Ask.RENAME ? " name " : " add ") + text);
             Menu m = new Menu(pd.loc(), key(r));
             m.page = pd.ask() == Ask.ADD ? Page.MEMBERS : Page.MAIN;
@@ -573,7 +597,7 @@ public class ClaimPanel implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamage(EntityDamageEvent e) {
-        if (!(e.getEntity() instanceof LivingEntity le) || le instanceof Player || disabledWorlds.contains(le.getWorld().getName())) return;
+        if (data.isEmpty() || !(e.getEntity() instanceof LivingEntity le) || le instanceof Player || disabledWorlds.contains(le.getWorld().getName())) return;
         Player attacker = null;
         EntityDamageEvent.DamageCause cause = e.getCause();
         if (e instanceof EntityDamageByEntityEvent be) {
@@ -614,11 +638,16 @@ public class ClaimPanel implements Listener {
         if (pr == null) { data.remove(key); dirty = true; return; } // claim gone
         BlockVector3 mn = pr.getMinimumPoint(), mx = pr.getMaximumPoint();
         int cx0 = mn.x() >> 4, cx1 = mx.x() >> 4, cz0 = mn.z() >> 4, cz1 = mx.z() >> 4;
-        if ((long) (cx1 - cx0 + 1) * (cz1 - cz0 + 1) > maxChunksPerClaim) return;
+        List<Chunk> chunks = new ArrayList<>();
+        if ((long) (cx1 - cx0 + 1) * (cz1 - cz0 + 1) <= maxChunksPerClaim) {
+            for (int cx = cx0; cx <= cx1; cx++) for (int cz = cz0; cz <= cz1; cz++)
+                if (w.isChunkLoaded(cx, cz)) chunks.add(w.getChunkAt(cx, cz));
+        } else { // big claim: walk the loaded chunks instead of every coordinate
+            for (Chunk ch : w.getLoadedChunks())
+                if (ch.getX() >= cx0 && ch.getX() <= cx1 && ch.getZ() >= cz0 && ch.getZ() <= cz1) chunks.add(ch);
+        }
         long now = System.currentTimeMillis(), limit = s.minutes * 60_000L;
-        for (int cx = cx0; cx <= cx1; cx++) for (int cz = cz0; cz <= cz1; cz++) {
-            Chunk ch = w.isChunkLoaded(cx, cz) ? w.getChunkAt(cx, cz) : null;
-            if (ch == null) continue;
+        for (Chunk ch : chunks) {
             for (Entity en : ch.getEntities()) {
                 if (!(en instanceof LivingEntity le) || s.state(en.getType().name()) != State.CLEAN) continue;
                 Location l = en.getLocation();
